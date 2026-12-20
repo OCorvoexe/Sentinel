@@ -1,5 +1,7 @@
 #pragma once
 #include "history.h"
+#include "link.h"
+#include <memory>
 
 namespace sentinel {
 inline constexpr std::array phrases{"Tudo bem", "A caminho", "Ponto de encontro", "Aguardando"};
@@ -12,6 +14,7 @@ struct Member {
   std::array<std::string,names.size()> drafts;
 };
 struct Team {
+  std::unique_ptr<Link> link;
   History history;
   std::array<Member,names.size()> members{};
   std::array<int,names.size()> badges{};
@@ -22,10 +25,12 @@ struct Team {
   std::string notice;
   std::vector<Message> chat;
   explicit Team(const char *path=":memory:");
+  Team(const std::string &directory,int device);
+  bool poll();
   int peer(int row) const;
   std::string title() const;
   const std::string &draft() const { return members[active].drafts[thread]; }
-  void load();
+  void load(bool keep_selection=false);
   void mark_visible();
   void navigate(int delta);
   void move(int delta);
@@ -39,6 +44,7 @@ struct Team {
   void send();
   std::string letter(int index) const;
 private:
+  int64_t last_version=0;
   void publish(const std::string &body,int target,bool check);
 };
 }

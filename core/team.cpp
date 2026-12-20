@@ -15,6 +15,36 @@ Team::Team(const char *path):history(path) {
   for(unsigned i=0;i<members.size();++i) history.reconnect(i);
   load();
 }
+Team::Team(const std::string &directory,int device)
+    :link(std::make_unique<Link>(directory,device)),
+     history((directory+"/"+names.at(device)+".sqlite3").c_str()),active(device) {
+  history.attach(directory,device);
+  history.reconnect(active);
+  link->connect(true);
+  poll();
+  load();
+}
+
+bool Team::poll() {
+  if(!link) return false;
+  bool changed=false;
+  for(int i=0;i<int(names.size());++i) {
+    auto &m=members[i];
+    if(link && i!=active) {
+      const bool connected=link->online(i);
+      const bool checked=connected && link->checked(i);
+      changed|=m.online!=connected || m.checked!=checked;
+      m.online=connected;
+      m.checked=checked;
+    }
+  }
+  const auto version=history.version();
+  if(version==last_version) return changed;
+  last_version=version;
+  load(true);
+  return true;
+}
+
 int Team::peer(int row) const {
   if(!row) return group;
   return row-1>=active ? row : row-1;
@@ -25,15 +55,18 @@ std::string Team::letter(int index) const {
   if(c<128) return std::string(1,char(c));
   return {char(0xc0|(c>>6)),char(0x80|(c&63))};
 }
-void Team::load() {
+void Team::load(bool keep_selection) {
   unread=0;
   for(int i=0;i<int(names.size());++i) {
     badges[i]=history.count(active,peer(i),true);
     unread+=badges[i];
   }
+  const auto pinned=offset>=0 && !chat.empty() && (view==View::details || keep_selection) ?
+                    chat.at(offset%visible).id : 0;
   chat.clear();
   if(view==View::list) return;
   total=history.count(active,peer(thread));
+  if(pinned) offset=history.position(active,peer(thread),pinned);
   offset=std::clamp(offset,-1,total-1);
   chat=history.fetch(active,peer(thread),std::max(offset,0)/visible*visible);
 }
@@ -58,6 +91,7 @@ void Team::navigate(int delta) {
   if(view!=View::list) { back(); return; }
   selected=thread=0;
   page=static_cast<Page>(wrap(int(page)+delta,int(Page::count)));
+  if(link && page==Page::settings) selected=1;
   load();
 }
 void Team::move(int delta) {
@@ -71,10 +105,11 @@ void Team::move(int delta) {
   } else if(view==View::quick) selected=wrap(selected+delta,phrases.size());
   else if(view==View::list) {
     if(page==Page::chat) thread=wrap(thread+delta,names.size());
-    if(page==Page::settings) selected=wrap(selected+delta,2);
+    if(page==Page::settings && !link) selected=wrap(selected+delta,2);
   }
 }
 void Team::switch_member() {
+  if(link) { notice="Aparelho fixo"; return; }
   active=(active+1)%members.size();
   thread=offset=selected=0;
   view=View::list;
@@ -84,9 +119,11 @@ void Team::switch_member() {
 void Team::toggle_link() {
   auto &self=members[active];
   if(!self.online) history.reconnect(active);
+  if(link) link->connect(!self.online);
   self.online=!self.online;
   self.checked=false;
   notice=self.online?"Conectado":"Link desligado";
+  poll();
   load();
 }
 void Team::compose() {
@@ -164,23 +201,27 @@ void Team::send() {
   publish(draft(),peer(thread),false);
 }
 void Team::publish(const std::string &body,int target,bool check) {
-  if(!members[active].online) { notice="Sem link. Use L fora do chat"; return; }
+  if(!members[active].online) { notice="Sem link. Use L"; return; }
+  poll();
   unsigned recipients=0;
-  int delivered=0;
+  int intended=0;
   for(int i=0;i<int(members.size());++i) {
-    if(i==active || !members[i].online || (target!=group && i!=target)) continue;
+    if(i==active || (!members[i].online) || (target!=group && i!=target)) continue;
     recipients|=1u<<i;
-    ++delivered;
+    ++intended;
   }
   history.send(active,body,recipients,target);
-  if(check) members[active].checked=true;
+  if(check) {
+    if(link) link->check_in();
+    members[active].checked=true;
+  }
   else {
     members[active].drafts[thread].clear();
     view=View::thread;
     offset=-1;
   }
-  notice=std::string(check?"Check-in":"Entrega")+"  "+std::to_string(delivered)+"/"+
-         std::to_string(target==group?members.size()-1:1);
+  notice=std::string(check?"Check-in":"Entrega")+"  "+
+                   std::to_string(intended)+"/"+std::to_string(target==group?members.size()-1:1);
   load();
 }
 }

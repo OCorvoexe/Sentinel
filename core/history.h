@@ -17,12 +17,18 @@ struct Message {
 };
 class History {
   sqlite3 *db = nullptr;
+  sqlite3 *bus = nullptr;
+  int device = -1;
+  void forward_reads();
 public:
   explicit History(const char *path);
   ~History();
   History(const History&)=delete;
   History& operator=(const History&)=delete;
-  void send(int sender,const std::string &body,unsigned recipients,int peer=-1);
+  void attach(const std::string &directory,int member);
+  int64_t version() const;
+  void send(int sender,const std::string &body,unsigned recipients,int peer);
+  int position(int member,int peer,int64_t id) const;
   int count(int member,int peer,bool unread=false) const;
   std::vector<Message> fetch(int member,int peer,int offset) const;
   void read(int member,const std::vector<Message> &messages,bool online);

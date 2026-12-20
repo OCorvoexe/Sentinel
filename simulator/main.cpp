@@ -3,6 +3,7 @@
 #include <SDL.h>
 #include <lvgl.h>
 #include <cstdio>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 
@@ -29,9 +30,37 @@ int fail() {
 }
 int main(int argc,char **argv) try {
   const bool test=argc>1 && std::string(argv[1])=="--test";
+  int device=-1;
+  if(argc==3 && std::string(argv[1])=="--device") {
+    for(int i=0;i<int(sentinel::names.size());++i)
+      if(argv[2]==std::string(sentinel::names[i])) device=i;
+  }
+  if(argc>1 && !test && device<0) {
+    std::fprintf(stderr,"Usage: sentinel [--device CORVO|ALFA|BRAVO|ECO]\n");
+    return 2;
+  }
   if(SDL_Init(SDL_INIT_VIDEO)!=0) return fail();
-  auto *window=SDL_CreateWindow("Sentinel | Chat | B: abertura   Tab: aparelho   L: link   1-3: escala",
-      SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,width*2,height*2,
+  std::string path=":memory:";
+  if(!test) {
+    char *dir=SDL_GetPrefPath("Sentinel","Simulator");
+    if(!dir) return fail();
+    path=std::string(dir)+(device<0?"history.sqlite3":"devices");
+    SDL_free(dir);
+    if(device>=0) std::filesystem::create_directories(path);
+  }
+  auto instance=device<0?std::make_unique<sentinel::Team>(path.c_str()):
+                         std::make_unique<sentinel::Team>(path,device);
+  auto &team=*instance;
+  std::string title=device<0?"Sentinel | Chat | Tab: aparelho   L: link   1-3: escala":
+    std::string("Sentinel | ")+sentinel::names[device]+" | L: link   1-3: escala";
+  int x=SDL_WINDOWPOS_CENTERED;
+  SDL_Rect desktop{};
+  int scale=2;
+  if(device>=0 && SDL_GetDisplayUsableBounds(0,&desktop)==0) {
+    if(desktop.w<4*width+32 || desktop.h<2*height+48) scale=1;
+    x=desktop.x+desktop.w/2+(device%2?8:-scale*width-8);
+  }
+  auto *window=SDL_CreateWindow(title.c_str(),x,SDL_WINDOWPOS_CENTERED,width*scale,height*scale,
       test?SDL_WINDOW_HIDDEN:SDL_WINDOW_RESIZABLE);
   if(!window) return fail();
   renderer=SDL_CreateRenderer(window,-1,0);
@@ -44,21 +73,14 @@ int main(int argc,char **argv) try {
   if(!display) return 1;
   lv_display_set_buffers(display,pixels,nullptr,sizeof pixels,LV_DISPLAY_RENDER_MODE_FULL);
   lv_display_set_flush_cb(display,flush);
-  std::string path=":memory:";
-  if(!test) {
-    char *dir=SDL_GetPrefPath("Sentinel","Simulator");
-    if(!dir) return fail();
-    path=std::string(dir)+"history.sqlite3";
-    SDL_free(dir);
-  }
   sentinel::init_font();
   SDL_StopTextInput();
-  sentinel::Team team(path.c_str());
   auto refresh=[&] {
     sentinel::draw(team);
     lv_refr_now(display);
     const auto before=team.unread;
-    team.mark_visible();
+    if(test || !(SDL_GetWindowFlags(window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)))
+      team.mark_visible();
     if(team.unread!=before) {
       sentinel::draw(team);
       lv_refr_now(display);
@@ -124,7 +146,12 @@ int main(int argc,char **argv) try {
   }
   bool running=!test;
   uint32_t notice_start=0;
+  uint32_t last_poll=0;
   while(running) {
+    if(team.link && SDL_GetTicks()-last_poll>=150) {
+      last_poll=SDL_GetTicks();
+      if(team.poll() && !booting) refresh();
+    }
     if(!team.notice.empty() && SDL_GetTicks()-notice_start>=1600) {
       team.notice.clear();
       if(!booting) refresh();
@@ -142,7 +169,10 @@ int main(int argc,char **argv) try {
     SDL_Event event;
     if(!SDL_WaitEventTimeout(&event,25)) { lv_timer_handler(); continue; }
     if(event.type==SDL_QUIT) break;
-    if(event.type==SDL_WINDOWEVENT) present();
+    if(event.type==SDL_WINDOWEVENT) {
+      if(!booting && event.window.event==SDL_WINDOWEVENT_RESTORED) refresh();
+      else present();
+    }
     const bool typing=team.view==sentinel::View::keyboard;
     if(event.type==SDL_TEXTINPUT && typing && !booting) {
       team.append(event.text.text);
@@ -214,7 +244,7 @@ int main(int argc,char **argv) try {
 }
 catch(const std::exception &error) {
   std::fprintf(stderr,"Sentinel: %s\n",error.what());
-  SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Sentinel - Erro no histórico",error.what(),nullptr);
+  SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Sentinel - Erro",error.what(),nullptr);
   SDL_Quit();
   return 1;
 }

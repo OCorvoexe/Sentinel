@@ -243,7 +243,7 @@ void extras(const Team &t) {
     }
   } else {
     text(12,45,"Ajustes",ink,heading);
-    text(12,76,"Simulador local",dim);
+    text(12,76,t.link?"Aparelho fixo":"Simulador local",dim);
     for(int i=0;i<2;i++) {
       box(10,121+i*45,220,38,t.selected==i?selected:panel);
       text(18,130+i*45,i?"Link":"Aparelho",ink,body);

@@ -1,6 +1,7 @@
 #include "history.h"
 #include <sqlite3.h>
 #include <stdexcept>
+#include <ctime>
 
 namespace sentinel {
 namespace {
@@ -15,6 +16,7 @@ public:
     if(sqlite3_prepare_v2(db,sql,-1,&stmt,nullptr)!=SQLITE_OK)
       throw std::runtime_error(sqlite3_errmsg(db));
   }
+  Query(sqlite3 *db,const std::string &sql):Query(db,sql.c_str()) {}
   ~Query() { sqlite3_finalize(stmt); }
   Query(const Query&)=delete;
   void bind(int pos,int64_t value) {
@@ -57,35 +59,91 @@ History::History(const char *path) {
     )");
   } catch(...) { sqlite3_close(db); throw; }
 }
-History::~History() { sqlite3_close(db); }
+History::~History() {
+  sqlite3_close(bus);
+  sqlite3_close(db);
+}
+
+namespace {
+std::string store(int index) { return "unit"+std::to_string(index)+"."; }
+
+void insert_message(sqlite3 *conn,const std::string &prefix,int64_t id,int sender,
+                    const std::string &body,int peer,int64_t sent) {
+  Query insert(conn,"INSERT INTO "+prefix+"messages(id,sender,body,sent) VALUES(NULLIF(?,0),?,?,?)");
+  insert.bind(1,id);
+  insert.bind(2,sender);
+  insert.bind(3,body);
+  insert.bind(4,sent);
+  insert.next();
+  if(peer>=0) {
+    Query dm(conn,"INSERT INTO "+prefix+"direct VALUES(?,?)");
+    dm.bind(1,sqlite3_last_insert_rowid(conn));
+    dm.bind(2,peer);
+    dm.next();
+  }
+}
+void copy_to(sqlite3 *conn,const std::string &prefix,int member,int64_t id,bool own) {
+  Query copy(conn,"INSERT INTO "+prefix+"copies(member,msg,opened) VALUES(?,?,CASE WHEN ? THEN 0 END)");
+  copy.bind(1,member);
+  copy.bind(2,id);
+  copy.bind(3,own);
+  copy.next();
+}
+}
+
+void History::attach(const std::string &directory,int member) {
+  device=member;
+  if(sqlite3_open((directory+"/link.sqlite3").c_str(),&bus)!=SQLITE_OK)
+    throw std::runtime_error(sqlite3_errmsg(bus));
+  sqlite3_busy_timeout(bus,3000);
+  execute(bus,"PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS sequence(id INTEGER NOT NULL)");
+  // Attach in the same order in every process so simultaneous senders serialize.
+  for(int i=0;i<int(names.size());++i) {
+    auto file=directory+"/"+names[i]+".sqlite3";
+    if(i!=device) { History ensure_schema(file.c_str()); }
+    Query attach_db(bus,"ATTACH DATABASE ? AS unit"+std::to_string(i));
+    attach_db.bind(1,file);
+    attach_db.next();
+  }
+  std::string newest="0";
+  for(int i=0;i<int(names.size());++i)
+    newest+=",coalesce((SELECT max(id) FROM "+store(i)+"messages),0)";
+  execute(bus,("BEGIN IMMEDIATE; INSERT INTO sequence SELECT 0 WHERE NOT EXISTS(SELECT 1 FROM sequence);"
+               "UPDATE sequence SET id=max(id,"+newest+"); COMMIT").c_str());
+}
+
+int64_t History::version() const {
+  Query q(db,"PRAGMA data_version");
+  q.next();
+  return q.number(0);
+}
 
 void History::send(int sender,const std::string &body,unsigned recipients,int peer) {
   if(peer < -1 || peer>=int(names.size()) || peer==sender) throw std::invalid_argument("recipient");
   if(peer>=0) recipients &= 1u<<peer;
-  execute(db,"BEGIN IMMEDIATE");
+  auto *conn=bus?bus:db;
+  execute(conn,"BEGIN IMMEDIATE");
   try {
-    Query insert(db,"INSERT INTO messages(sender,body,sent) VALUES(?,?,unixepoch())");
-    insert.bind(1,sender);
-    insert.bind(2,body);
-    insert.next();
-    auto id=sqlite3_last_insert_rowid(db);
-    if(peer>=0) {
-      Query dm(db,"INSERT INTO direct VALUES(?,?)");
-      dm.bind(1,id);
-      dm.bind(2,peer);
-      dm.next();
+    int64_t id=0;
+    if(bus) {
+      Query seq(bus,"UPDATE sequence SET id=id+1 RETURNING id");
+      seq.next();
+      id=seq.number(0);
     }
-    for(unsigned i=0;i<names.size();++i) {
-      bool own=i==static_cast<unsigned>(sender);
-      if(!own && !(recipients & (1u<<i))) continue;
-      Query copy(db,"INSERT INTO copies(member,msg,opened) VALUES(?,?,CASE WHEN ? THEN 0 END)");
-      copy.bind(1,i);
-      copy.bind(2,id);
-      copy.bind(3,own);
-      copy.next();
+    const auto sent=std::time(nullptr);
+    const auto source=bus?store(device):std::string();
+    insert_message(conn,source,id,sender,body,peer,sent);
+    if(!bus) id=sqlite3_last_insert_rowid(conn);
+    for(int i=0;i<int(names.size());++i) {
+      if(i!=sender && !(recipients & (1u<<i))) continue;
+      copy_to(conn,source,i,id,i==sender);
+      if(bus && i!=sender) {
+        insert_message(bus,store(i),id,sender,body,peer,sent);
+        copy_to(bus,store(i),i,id,false);
+      }
     }
-    execute(db,"COMMIT");
-  } catch(...) { execute(db,"ROLLBACK"); throw; }
+    execute(conn,"COMMIT");
+  } catch(...) { execute(conn,"ROLLBACK"); throw; }
 }
 
 // Messages predating direct conversations have no direct row and remain in the group.
@@ -94,6 +152,15 @@ static constexpr char thread_filter[]=R"(
  WHERE c.member=?1 AND ((?2=-1 AND d.msg IS NULL) OR
  (d.msg IS NOT NULL AND CASE WHEN m.sender=?1 THEN d.recipient ELSE m.sender END=?2))
 )";
+int History::position(int member,int peer,int64_t id) const {
+  Query q(db,std::string("SELECT count(*)")+thread_filter+" AND c.msg>?3");
+  q.bind(1,member);
+  q.bind(2,peer);
+  q.bind(3,id);
+  q.next();
+  return q.number(0);
+}
+
 int History::count(int member,int peer,bool unread) const {
   const auto sql=std::string("SELECT count(*)")+thread_filter+(unread?" AND c.opened IS NULL":"");
   Query q(db,sql.c_str());
@@ -131,12 +198,34 @@ void History::read(int member,const std::vector<Message> &messages,bool online) 
   if(messages.empty()) return;
   Query q(db,R"(UPDATE copies SET opened=unixepoch(),acknowledged=?
                 WHERE member=? AND opened IS NULL AND msg IN (?,?,?))");
-  q.bind(1,online);
+  q.bind(1,online && !bus);
   q.bind(2,member);
   for(int i=0;i<visible;++i) q.bind(i+3,i<int(messages.size())?messages[i].id:0);
   q.next();
+  if(bus && online && sqlite3_changes(db)) forward_reads();
+}
+void History::forward_reads() {
+  const auto local=store(device);
+  execute(bus,"BEGIN IMMEDIATE");
+  try {
+    for(int i=0;i<int(names.size());++i) {
+      if(i==device) continue;
+      Query ack(bus,"UPDATE "+store(i)+"copies AS dest SET acknowledged=1,opened=src.opened "
+        "FROM "+local+"copies AS src JOIN "+local+"messages AS m ON m.id=src.msg "
+        "WHERE m.sender=? AND src.member=? AND src.opened>0 AND src.acknowledged=0 "
+        "AND dest.member=src.member AND dest.msg=src.msg");
+      ack.bind(1,i);
+      ack.bind(2,device);
+      ack.next();
+    }
+    Query finish(bus,"UPDATE "+local+"copies SET acknowledged=1 WHERE member=? AND opened>0 AND acknowledged=0");
+    finish.bind(1,device);
+    finish.next();
+    execute(bus,"COMMIT");
+  } catch(...) { execute(bus,"ROLLBACK"); throw; }
 }
 void History::reconnect(int member) {
+  if(bus) { forward_reads(); return; }
   Query q(db,"UPDATE copies SET acknowledged=1 WHERE member=? AND opened>0 AND acknowledged=0");
   q.bind(1,member);
   q.next();
