@@ -1,0 +1,56 @@
+# CMake, Ninja and native builds
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+/CMakeFiles/
+/CMakeCache.txt
+/CMakeUserPresets.json
+/compile_commands.json
+/CTestTestfile.cmake
+/Testing/
+/_deps/
+/cmake_install.cmake
+/.ninja_*
+/build.ninja
+/sentinel
+/team_test
+*.o
+*.obj
+*.elf
+*.a
+*.so
+*.exe
+
+# Local messages, journals and simulator captures
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-*
+*.sqlite3-*
+*.db-*
+/frames/
+/previews/
+
+# Local environment and tools
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.cache/
+.idea/
+.vscode/
+*.swp
+*~
+*.log
+*.dmp
+core.[0-9]*
+.DS_Store
+Thumbs.db
+
+# ESP-IDF local outputs
+sdkconfig
+sdkconfig.old
+managed_components/
