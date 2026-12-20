@@ -19,14 +19,16 @@ struct Team {
   std::array<Member,names.size()> members{};
   std::array<int,names.size()> badges{};
   int active=0, offset=0, selected=0, thread=0, key=0, layout=0;
-  int total=0, unread=0;
+  int total=0, unread=0, queued=0;
+  Channel channel;
+  static int64_t now_ms();
   Page page=Page::team;
   View view=View::list;
   std::string notice;
   std::vector<Message> chat;
   explicit Team(const char *path=":memory:");
   Team(const std::string &directory,int device);
-  bool poll();
+  bool poll(int64_t now=now_ms());
   int peer(int row) const;
   std::string title() const;
   const std::string &draft() const { return members[active].drafts[thread]; }

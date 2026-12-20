@@ -24,7 +24,7 @@ int main() {
       t.append("Aguardando");
       t.send();
     }
-    assert(t.total==26 && t.notice=="Entrega  2/3");
+    assert(t.total==26 && t.notice=="Na fila: 1 de 3" && t.queued==25);
     assert(t.chat[0].receipt[1]==0 && t.chat[0].receipt[3]==-1);
     t.switch_member();
     t.mark_visible();
@@ -63,12 +63,14 @@ int main() {
     t.toggle_link();
     t.move(1);
     t.confirm();
-    assert(t.total==0);
+    assert(t.total==1 && t.chat[0].body=="Olá");
+    for(int i=0;i<30;i++) t.poll();
+    assert(t.history.count(1,group)==26);
     t.confirm();
     assert(t.draft().empty());
     t.append("Olá, Corvo!");
     t.send();
-    assert(t.total==1 && t.chat[0].receipt[0]==-1);
+    assert(t.total==2 && t.chat[0].receipt[0]==-1);
     t.switch_member();
     assert(t.history.count(2,0)==0 && t.history.count(2,1)==0);
   }

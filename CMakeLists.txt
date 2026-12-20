@@ -28,3 +28,6 @@ set_tests_properties(display PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy" TIME
 add_executable(link_test tests/link_test.cpp)
 target_link_libraries(link_test PRIVATE team)
 add_test(NAME link COMMAND link_test)
+add_executable(queue_test tests/queue_test.cpp)
+target_link_libraries(queue_test PRIVATE team)
+add_test(NAME queue COMMAND queue_test)

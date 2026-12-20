@@ -145,7 +145,8 @@ void keyboard(const Team &t) {
 
 void contacts(const Team &t) {
   text(10,44,"Conversas",ink,heading);
-  text(10,74,"Grupo e mensagens diretas");
+  if(t.queued) text(10,74,"Entregas na fila: "+std::to_string(t.queued),gold);
+  else text(10,74,"Grupo e mensagens diretas");
   for(int i=0;i<int(names.size());++i) {
     const int peer=t.peer(i),y=111+i*33;
     const bool focus=i==t.thread;
@@ -184,7 +185,12 @@ void details(const Team &t,const Message &m) {
     if(i==m.sender || (t.thread && i!=t.peer(t.thread))) continue;
     const auto state=m.receipt[i];
     text(10,y,names[i],ink);
-    text(74,y,state>0?"Lida "+stamp(state,"%d/%m %H:%M:%S"):state?"Entregue":"Sem entrega",
+    if(m.retries[i]>=0) {
+      const bool connected=t.members[i].online && t.members[t.active].online;
+      std::string status=connected?"Na fila":"Aguarda link";
+      if(m.retries[i]>0) status+=" ("+std::to_string(m.retries[i])+"x)";
+      text(74,y,status,gold,small,156,LV_TEXT_ALIGN_RIGHT);
+    } else text(74,y,state>0?"Lida "+stamp(state,"%d/%m %H:%M:%S"):state?"Entregue":"Sem entrega",
          state>0?mint:state?dim:gold,small,156,LV_TEXT_ALIGN_RIGHT);
     y+=22;
   }
@@ -218,7 +224,11 @@ void conversation(const Team &t) {
         read+=value>0;
         delivered+=value!=0;
       }
-      text(x+43,y+4,delivered?LV_SYMBOL_OK:LV_SYMBOL_WARNING,read?mint:gold);
+      bool pending=false;
+      for(auto value:m.retries) pending|=value>=0;
+      if(pending) text(x+43,y+4,LV_SYMBOL_REFRESH,gold);
+      else text(x+43,y+4,delivered?LV_SYMBOL_OK:LV_SYMBOL_WARNING,read?mint:gold);
+      if(pending && !delivered) text(x+60,y+4,"Fila",gold);
       if(delivered) text(x+60,y+4,std::to_string(read)+"/"+std::to_string(delivered),read?mint:dim);
     }
   }
@@ -233,7 +243,8 @@ void extras(const Team &t) {
     text(0,190,"Nenhuma posição compartilhada",dim,mono,240,LV_TEXT_ALIGN_CENTER);
   } else if(t.page==Page::alerts) {
     text(12,45,"Alertas",ink,heading);
-    text(12,75,"Chat sem ler: "+std::to_string(t.unread),gold);
+    text(12,75,"Sem ler: "+std::to_string(t.unread),gold);
+    text(120,75,"Fila: "+std::to_string(t.queued),t.queued?gold:ink,small,107,LV_TEXT_ALIGN_RIGHT);
     for(int i=0;i<int(names.size());++i) {
       const auto &m=t.members[i];
       box(10,112+32*i,220,29,panel);
@@ -243,12 +254,17 @@ void extras(const Team &t) {
     }
   } else {
     text(12,45,"Ajustes",ink,heading);
-    text(12,76,t.link?"Aparelho fixo":"Simulador local",dim);
-    for(int i=0;i<2;i++) {
-      box(10,121+i*45,220,38,t.selected==i?selected:panel);
-      text(18,130+i*45,i?"Link":"Aparelho",ink,body);
-      text(110,130+i*45,i?(t.members[t.active].online?"Ligado":"Desligado"):names[t.active],
-           t.selected==i?mint:dim,body,110,LV_TEXT_ALIGN_RIGHT);
+    text(12,76,"Entregas na fila: "+std::to_string(t.queued),t.queued?gold:dim);
+    const char *labels[]={"Aparelho","Link","Latência","Perda"};
+    const std::string values[]={names[t.active],t.members[t.active].online?"Ligado":"Desligado",
+      std::to_string(t.channel.latency_ms)+" ms",std::to_string(t.channel.loss_percent)+"%"};
+    for(int i=0;i<4;i++) {
+      int y=111+i*33;
+      const bool focus=t.selected==i;
+      box(10,y,220,30,focus?selected:panel);
+      if(focus) box(10,y+5,3,20,mint,1);
+      text(19,y+6,labels[i],i==0 && t.link?dim:ink,i==2?mono:body);
+      text(112,y+6,values[i],focus?mint:dim,body,106,LV_TEXT_ALIGN_RIGHT);
     }
   }
 }
@@ -258,7 +274,7 @@ void footer(const Team &t) {
   const bool offline=!self.online && t.page==Page::team;
   const int page=int(t.page);
   const char *actions[]={self.checked?"Repetir check-in":"Fazer check-in","Abrir conversa",
-                         "Voltar para equipe","Ir para o chat",t.selected?"Alternar link":"Trocar aparelho"};
+                         "Voltar para equipe","Ir para o chat",t.selected>=2?"Alterar valor":t.selected?"Alternar link":"Trocar aparelho"};
   const char *action=actions[page];
   if(t.view==View::thread) action=t.offset<0?"Escrever":"Ver detalhes";
   if(t.view==View::details) action="Voltar ao chat";

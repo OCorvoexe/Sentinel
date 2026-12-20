@@ -129,6 +129,7 @@ int main(int argc,char **argv) try {
     refresh();
     if(!snapshot("direct")) return fail();
     team.compose();
+    team.channel.loss_percent=100;
     team.append(std::string(120,'W'));
     team.send();
     team.move(-1);
@@ -137,6 +138,13 @@ int main(int argc,char **argv) try {
     if(!snapshot("long")) return fail();
     team.back();
     team.back();
+    team.navigate(-1);
+    team.navigate(-1);
+    team.move(-1);
+    refresh();
+    if(!snapshot("channel")) return fail();
+    team.navigate(1);
+    team.navigate(1);
     for(int i=0;i<90;i++) {
       team.navigate(1);
       team.switch_member();
@@ -148,7 +156,7 @@ int main(int argc,char **argv) try {
   uint32_t notice_start=0;
   uint32_t last_poll=0;
   while(running) {
-    if(team.link && SDL_GetTicks()-last_poll>=150) {
+    if(SDL_GetTicks()-last_poll>=150) {
       last_poll=SDL_GetTicks();
       if(team.poll() && !booting) refresh();
     }

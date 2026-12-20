@@ -54,6 +54,10 @@ History::History(const char *path) {
       CREATE TABLE IF NOT EXISTS copies(
         member INTEGER NOT NULL, msg INTEGER NOT NULL REFERENCES messages(id),
         opened INTEGER, acknowledged INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(member,msg));
+      CREATE TABLE IF NOT EXISTS outbox(
+        msg INTEGER NOT NULL REFERENCES messages(id), recipient INTEGER NOT NULL,
+        due INTEGER NOT NULL DEFAULT 0, retries INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(msg,recipient));
       CREATE INDEX IF NOT EXISTS by_message ON copies(msg);
       CREATE INDEX IF NOT EXISTS unread ON copies(member) WHERE opened IS NULL;
     )");
@@ -118,7 +122,7 @@ int64_t History::version() const {
   return q.number(0);
 }
 
-void History::send(int sender,const std::string &body,unsigned recipients,int peer) {
+int64_t History::send(int sender,const std::string &body,unsigned recipients,int peer,bool queued) {
   if(peer < -1 || peer>=int(names.size()) || peer==sender) throw std::invalid_argument("recipient");
   if(peer>=0) recipients &= 1u<<peer;
   auto *conn=bus?bus:db;
@@ -136,13 +140,85 @@ void History::send(int sender,const std::string &body,unsigned recipients,int pe
     if(!bus) id=sqlite3_last_insert_rowid(conn);
     for(int i=0;i<int(names.size());++i) {
       if(i!=sender && !(recipients & (1u<<i))) continue;
-      copy_to(conn,source,i,id,i==sender);
-      if(bus && i!=sender) {
-        insert_message(bus,store(i),id,sender,body,peer,sent);
-        copy_to(bus,store(i),i,id,false);
+      if(i!=sender && queued) {
+        Query add(conn,"INSERT INTO "+source+"outbox(msg,recipient) VALUES(?,?)");
+        add.bind(1,id);
+        add.bind(2,i);
+        add.next();
+      } else {
+        copy_to(conn,source,i,id,i==sender);
+        if(bus && i!=sender) {
+          insert_message(bus,store(i),id,sender,body,peer,sent);
+          copy_to(bus,store(i),i,id,false);
+        }
       }
     }
     execute(conn,"COMMIT");
+    return id;
+  } catch(...) { execute(conn,"ROLLBACK"); throw; }
+}
+
+int History::pending(int sender,int64_t id) const {
+  Query q(db,"SELECT count(*) FROM outbox JOIN messages ON msg=id WHERE sender=?1 AND (?2=0 OR msg=?2)");
+  q.bind(1,sender);
+  q.bind(2,id);
+  q.next();
+  return q.number(0);
+}
+
+bool History::drain(unsigned online,const Channel &channel,int64_t now) {
+  // Only the oldest packet per route can advance. Never hold a transaction while waiting.
+  struct Packet {
+    int64_t id,due,sent;
+    int sender,recipient,peer,retries;
+    std::string body;
+  };
+  std::vector<Packet> work;
+  {
+    Query q(db,R"(SELECT o.msg,o.due,m.sent,m.sender,o.recipient,coalesce(d.recipient,-1),
+                         o.retries,m.body
+                  FROM outbox o JOIN messages m ON m.id=o.msg LEFT JOIN direct d ON d.msg=o.msg
+                  WHERE (o.msg,o.recipient) IN (SELECT min(q.msg),q.recipient FROM outbox q JOIN messages h ON h.id=q.msg
+                                  GROUP BY h.sender,q.recipient))");
+    while(q.next()) {
+      const int from=q.number(3), to=q.number(4);
+      if(!(online & (1u<<from)) || !(online & (1u<<to)) || q.number(1)>now) continue;
+      work.push_back({q.number(0),q.number(1),q.number(2),from,to,int(q.number(5)),int(q.number(6)),q.text(7)});
+    }
+  }
+  if(work.empty()) return false;
+  auto *conn=bus?bus:db;
+  const auto prefix=bus?store(device):std::string();
+  execute(conn,"BEGIN IMMEDIATE");
+  try {
+    for(const auto &p:work) {
+      // Claim each packet in the same transaction as the destination write.
+      Query claim(conn,"DELETE FROM "+prefix+"outbox WHERE msg=? AND recipient=? AND due=?");
+      claim.bind(1,p.id);
+      claim.bind(2,p.recipient);
+      claim.bind(3,p.due);
+      claim.next();
+      if(!sqlite3_changes(conn)) continue;
+      const bool schedule=p.due==0 && channel.latency_ms>0;
+      const bool dropped=!schedule && std::uniform_int_distribution<int>(0,99)(random)<channel.loss_percent;
+      if(schedule || dropped) {
+        const int retry_ms=dropped ? 1000 << std::min(p.retries,3) : 0;
+        Query delay(conn,"INSERT INTO "+prefix+"outbox(msg,recipient,due,retries) VALUES(?,?,?,?)");
+        delay.bind(1,p.id);
+        delay.bind(2,p.recipient);
+        delay.bind(3,now+channel.latency_ms+retry_ms);
+        delay.bind(4,p.retries+int(dropped));
+        delay.next();
+        continue;
+      }
+      copy_to(conn,prefix,p.recipient,p.id,false);
+      if(bus) {
+        insert_message(conn,store(p.recipient),p.id,p.sender,p.body,p.peer,p.sent);
+        copy_to(conn,store(p.recipient),p.recipient,p.id,false);
+      }
+    }
+    execute(conn,"COMMIT");
+    return true;
   } catch(...) { execute(conn,"ROLLBACK"); throw; }
 }
 
@@ -184,6 +260,9 @@ std::vector<Message> History::fetch(int member,int peer,int offset) const {
     if(msg.sender!=member) {
       msg.receipt.at(member)=q.number(5)?q.number(4):-1;
     } else {
+      Query queued(db,"SELECT recipient,retries FROM outbox WHERE msg=?");
+      queued.bind(1,msg.id);
+      while(queued.next()) msg.retries.at(queued.number(0))=queued.number(1);
       Query status(db,"SELECT member,CASE WHEN acknowledged THEN opened ELSE -1 END FROM copies WHERE msg=? AND member<>?");
       status.bind(1,msg.id);
       status.bind(2,member);

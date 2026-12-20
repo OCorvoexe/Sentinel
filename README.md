@@ -36,7 +36,7 @@ The simulator renders a **240 × 320** display. These captures use the Portugues
 - **Group and direct chat.** Each participant has a group thread and three direct conversations. Unread counts and drafts stay separate for each conversation.
 - **Two ways to type.** Use a physical keyboard or navigate the on-screen keys with the directional controls. Insert a quick phrase, edit it and review the recipient before sending. The limit is 120 UTF-8 bytes per message.
 - **Message history.** Browse sent and received messages, inspect timestamps and check delivery and read status for each recipient. SQLite retains the full history across restarts.
-- **Link simulation.** Disconnect and reconnect individual participants. Check how a missed delivery differs from a read receipt waiting for the link to return.
+- **Link simulation.** Queue outgoing chat messages, disconnect devices and vary latency and packet loss. Each recipient has an independent delivery state.
 
 ## Quick start
 
@@ -81,13 +81,32 @@ Run `./tools/run.sh` without arguments to keep all four participants in one proc
 
 The five tabs are **Equipe** (Team), **Chat**, **Mapa** (Map), **Alertas** (Alerts) and **Ajustes** (Settings). Settings lets you toggle the link. Device switching is available in single-window mode. Map shows an empty state until a location source is available.
 
+## Test the outgoing queue
+
+1. In **ALFA**, press **L** to go offline. Send a direct message from **CORVO**. Open the message details to see **Aguarda link**.
+2. Press **L** in ALFA again. CORVO automatically delivers the queued message. Opening the conversation in ALFA confirms the read.
+3. In CORVO, open **Ajustes** (Settings). Select **Latência** or **Perda** with ↑ / ↓ and press **Enter** to cycle through values. Set loss to 100%, send another message, then return loss to 0% to let the next attempt through.
+
+| Outgoing chat setting | Values | Effect |
+|---|---|---|
+| Latência | 0, 250, 500, 1000, 2000, 5000 ms | Minimum delay before each attempt |
+| Perda | 0, 10, 25, 50, 75, 100% | Probability of dropping each attempt |
+
+Both controls default to zero on launch and apply to the sending window. Single-window mode shares the settings across profiles. These controls model chat traffic only. Check-ins reflect current presence and go directly to online peers. Read receipts use the existing acknowledgment path.
+
+The sender saves a separate queue entry for every intended recipient, including absent group members. Both links must be active for delivery. A dropped attempt adds 1, 2, 4 and then 8 seconds of backoff, capped at 8 seconds plus the configured latency. Changing a setting does not reset an existing timer. The simulator checks due entries every 150 ms and preserves send order for each sender–recipient pair.
+
+The queue survives restarts. Reopen the sending device to resume retries. Pending chat messages do not expire. Each successful delivery and removal from the queue commit together, so reconnecting one member does not resend the message to everyone else. **Fila** counts pending deliveries, not unique messages. A group message sent with only two windows open may still have two pending recipients.
+
 ## Delivery and storage
 
 Outgoing messages appear on the right. The fraction beside **EU** (Me) counts confirmed reads out of successful deliveries. For example, **1/2** means two devices received the message and one has displayed it. Open the message details to see the status of each recipient.
 
 | Status | Meaning |
 |---|---|
-| **Sem entrega** | The recipient was offline at send time. Reconnecting does not resend the message. |
+| **Aguarda link** | The sender or recipient is offline. The message remains in the queue. |
+| **Na fila** | Waiting for an attempt. A number in parentheses counts dropped attempts. |
+| **Sem entrega** | No copy or queue entry exists, for example an old undelivered message or a missed check-in. |
 | **Entregue** | The recipient received a copy. The sender has no read confirmation yet. |
 | **Lida** | The full text appeared on the recipient’s screen. A receipt created offline reaches the sender when the recipient reconnects. |
 
@@ -112,7 +131,7 @@ Drafts, link state and check-ins last only for the current session. Disconnectin
 | [tests/](tests/) | Message routing, persistence, read receipts and input tests |
 | [tools/](tools/) | Build, launch, test and artwork generation scripts |
 
-Run the messaging, independent device and headless display tests with isolated databases.
+Run the messaging, independent device, queue and headless display tests with isolated databases.
 
 ```bash
 ./tools/test.sh
@@ -132,7 +151,7 @@ The [72 × 54 raven artwork](assets/corvo.px) is the source for the [SVG logo](a
 These are proposed milestones. Their order may change after hardware testing.
 
 - [x] **Independent devices** — Each participant runs in a separate process with its own message store.
-- [ ] **Delivery under poor conditions** — Simulate latency and packet loss, queue outgoing messages and prevent duplicate deliveries during retries.
+- [x] **Delivery under poor conditions** — Simulate latency and packet loss, queue outgoing messages and prevent duplicate deliveries during retries.
 - [ ] **Team management** — Add editable profiles, custom groups and configurable check-in intervals.
 - [ ] **Security** — Authenticate devices and protect messages in transit and at rest.
 - [ ] **Location sharing** — Add opt-in position sharing, timestamps and meeting points once a GPS source is available.

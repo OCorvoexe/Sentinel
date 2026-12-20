@@ -1,5 +1,6 @@
 #include "team.h"
 #include <algorithm>
+#include <chrono>
 
 namespace sentinel {
 namespace {
@@ -25,9 +26,14 @@ Team::Team(const std::string &directory,int device)
   load();
 }
 
-bool Team::poll() {
-  if(!link) return false;
+int64_t Team::now_ms() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+bool Team::poll(int64_t now) {
   bool changed=false;
+  unsigned online=0;
   for(int i=0;i<int(names.size());++i) {
     auto &m=members[i];
     if(link && i!=active) {
@@ -37,9 +43,11 @@ bool Team::poll() {
       m.online=connected;
       m.checked=checked;
     }
+    if(m.online) online|=1u<<i;
   }
+  const bool progressed=history.drain(online,channel,now);
   const auto version=history.version();
-  if(version==last_version) return changed;
+  if(!progressed && version==last_version) return changed;
   last_version=version;
   load(true);
   return true;
@@ -56,6 +64,7 @@ std::string Team::letter(int index) const {
   return {char(0xc0|(c>>6)),char(0x80|(c&63))};
 }
 void Team::load(bool keep_selection) {
+  queued=history.pending(active);
   unread=0;
   for(int i=0;i<int(names.size());++i) {
     badges[i]=history.count(active,peer(i),true);
@@ -105,7 +114,10 @@ void Team::move(int delta) {
   } else if(view==View::quick) selected=wrap(selected+delta,phrases.size());
   else if(view==View::list) {
     if(page==Page::chat) thread=wrap(thread+delta,names.size());
-    if(page==Page::settings && !link) selected=wrap(selected+delta,2);
+    if(page==Page::settings) {
+      const int first=link?1:0;
+      selected=first+wrap(selected-first+delta,4-first);
+    }
   }
 }
 void Team::switch_member() {
@@ -190,7 +202,19 @@ void Team::confirm() {
     case Page::alerts: page=Page::chat; thread=0;
       for(int i=0;i<int(badges.size());++i) if(badges[i]) { thread=i; break; }
       break;
-    case Page::settings: if(selected) toggle_link(); else switch_member(); break;
+    case Page::settings: {
+      constexpr std::array latency{0,250,500,1000,2000,5000};
+      constexpr std::array loss{0,10,25,50,75,100};
+      auto next=[](const auto &values,int current) {
+        auto it=std::find(values.begin(),values.end(),current);
+        return it==values.end() || ++it==values.end()?values.front():*it;
+      };
+      if(selected==0) switch_member();
+      else if(selected==1) toggle_link();
+      else if(selected==2) channel.latency_ms=next(latency,channel.latency_ms);
+      else channel.loss_percent=next(loss,channel.loss_percent);
+      break;
+    }
     case Page::map: page=Page::team; break;
     default: break;
   }
@@ -201,27 +225,31 @@ void Team::send() {
   publish(draft(),peer(thread),false);
 }
 void Team::publish(const std::string &body,int target,bool check) {
-  if(!members[active].online) { notice="Sem link. Use L"; return; }
+  if(check && !members[active].online) { notice="Sem link. Use L"; return; }
   poll();
   unsigned recipients=0;
   int intended=0;
   for(int i=0;i<int(members.size());++i) {
-    if(i==active || (!members[i].online) || (target!=group && i!=target)) continue;
+    if(i==active || (check && !members[i].online) || (target!=group && i!=target)) continue;
     recipients|=1u<<i;
     ++intended;
   }
-  history.send(active,body,recipients,target);
+  const auto id=history.send(active,body,recipients,target,!check);
   if(check) {
     if(link) link->check_in();
     members[active].checked=true;
   }
   else {
+    poll();
     members[active].drafts[thread].clear();
     view=View::thread;
     offset=-1;
   }
-  notice=std::string(check?"Check-in":"Entrega")+"  "+
-                   std::to_string(intended)+"/"+std::to_string(target==group?members.size()-1:1);
+  const int waiting=history.pending(active,id);
+  const int count=target==group?int(members.size())-1:1;
+  notice=waiting ? "Na fila: "+std::to_string(waiting)+" de "+std::to_string(count)
+                 : std::string(check?"Check-in":"Entrega")+"  "+
+                   std::to_string(intended)+"/"+std::to_string(count);
   load();
 }
 }

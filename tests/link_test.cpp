@@ -66,20 +66,20 @@ int main() {
       b.mark_visible();
       a.poll();
       assert(!a.members[1].online && a.chat[0].receipt[1]==-1);
-      send(a,"Sem entrega");
-      assert(a.chat[0].receipt[1]==0);
+      send(a,"Entrega após reconexão");
+      assert(a.chat[0].receipt[1]==0 && a.queued==1);
       b.toggle_link();
       a.poll();
       assert(a.chat[1].receipt[1]>0);
       b.poll();
-      assert(b.total==5 && a.total==6);
+      assert(b.total==6 && a.total==6 && a.queued==0);
     }
     a.poll();
     assert(!a.members[1].online);
     Team c(dir,2);
     assert(c.unread==0 && c.history.count(2,0)==0);
     Team again(dir,1);
-    assert(again.history.count(1,0)==5 && again.history.count(1,group)==1);
+    assert(again.history.count(1,0)==6 && again.history.count(1,group)==1);
   }
   for(auto file:{"devices.lock","link.sqlite3","CORVO.sqlite3","ALFA.sqlite3","BRAVO.sqlite3","ECO.sqlite3"})
     std::filesystem::remove(std::filesystem::path(dir)/file);
