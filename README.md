@@ -1,61 +1,128 @@
-# Sentinel
+<p align="center">
+  <img src="assets/sentinel.svg" width="144" alt="Sentinel raven with a red eye">
+</p>
 
-Simulador de comunicação entre quatro aparelhos virtuais. A tela de 240 × 320 usa LVGL 9.4 e SDL2. Os quatro participantes vivem no mesmo processo. Use uma janela por vez. O histórico é compartilhado em disco e as janelas não sincronizam os controles em tempo real.
+<h1 align="center">Sentinel</h1>
 
-## Executar no Ubuntu ou WSLg
+<p align="center">
+  <strong>Team check-ins and offline messaging for HighBoy</strong><br>
+  Desktop simulator · C++17 · LVGL 9.4 · SDL2 · SQLite
+</p>
 
-Use CMake 3.22 ou superior e SQLite 3.38 ou superior. A primeira configuração baixa o LVGL e requer internet. O ESP-IDF é dispensável para o simulador.
+<p align="center">
+  <a href="#simulator-tour">Screenshots</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#roadmap">Roadmap</a>
+</p>
+
+Sentinel lets you run a four-person team on one computer. Check in as **CORVO**, send **ALFA** a direct message, then switch to ALFA to see exactly what arrived. You can disconnect a participant and compare delivery and read receipts from both sides.
+
+**Desktop prototype.** All four devices share one local process. The simulator runs without HighBoy hardware, ESP-IDF or a radio. Integration with [TentacleOS](https://github.com/HighCodeh/TentacleOS) and physical LoRa testing are on the [roadmap](#roadmap).
+
+## Simulator tour
+
+The simulator renders a **240 × 320** display. These captures use the Portuguese interface and a test conversation. The raven animation runs in real time on LVGL.
+
+| Startup | Team overview | Conversation list |
+|:---:|:---:|:---:|
+| ![Animated raven appearing over a mountain skyline](assets/boot.gif) | ![CORVO viewing four connected members and four pending check-ins](assets/screenshots/team.png) | ![Group and direct conversations with ALFA selected](assets/screenshots/contacts.png) |
+| **On-screen keyboard** | **Direct messages** | **Team alerts** |
+| ![Writing a message to ALFA with Portuguese accents](assets/screenshots/keyboard.png) | ![ALFA reading and replying to CORVO](assets/screenshots/direct.png) | ![ECO reviewing one unread message and three pending check-ins](assets/screenshots/alerts.png) |
+
+## Features
+
+- **Team presence.** See who is connected, who has checked in and who is still pending. The four colored segments follow the roster order. Mint means confirmed, amber means pending and gray means disconnected.
+- **Group and direct chat.** Each participant has a group thread and three direct conversations. Unread counts and drafts stay separate for each conversation.
+- **Two ways to type.** Use a physical keyboard or navigate the on-screen keys with the directional controls. Insert a quick phrase, edit it and review the recipient before sending. The limit is 120 UTF-8 bytes per message.
+- **Message history.** Browse sent and received messages, inspect timestamps and check delivery and read status for each recipient. SQLite retains the full history across restarts.
+- **Link simulation.** Disconnect and reconnect individual participants. Check how a missed delivery differs from a read receipt waiting for the link to return.
+
+## Quick start
+
+Use Ubuntu with a graphical desktop or Windows with Ubuntu under WSLg. The build requires CMake 3.22+, SQLite 3.38+ and a C++17 compiler. The first configuration downloads LVGL 9.4.0 from GitHub.
 
 ```bash
+sudo apt update
 sudo apt install build-essential git cmake ninja-build libsdl2-dev fonts-dejavu-core libsqlite3-dev python3
-./tools/test.sh
+git clone https://github.com/OCorvoexe/Sentinel.git
+cd Sentinel
 ./tools/run.sh
 ```
 
-## Navegação
+The launch script configures and builds the simulator as needed. If you already have a checkout, run `./tools/run.sh` from its root. Use one window at a time. Separate windows share the database but do not synchronize live controls.
 
-As setas horizontais alternam entre Equipe, Chat, Mapa, Alertas e Ajustes. As verticais selecionam itens. Enter confirma, Backspace volta e Esc fecha a janela quando a navegação está no nível principal. Fora do editor, Tab troca de participante, L alterna o link e 1, 2 ou 3 muda a escala.
+### Try a direct message
 
-- **Equipe** registra um check-in no grupo.
-- **Chat** abre a lista do grupo e dos três contatos. Cada linha mostra o total sem leitura. Um ponto âmbar na aba sinaliza novidades.
-- **Mapa** informa que não há posição disponível. Não há fonte de GPS no simulador.
-- **Alertas** lista as pendências e o estado dos participantes. Enter seleciona a primeira conversa com mensagens não lidas, se houver.
-- **Ajustes** permite trocar o aparelho ativo ou ligar e desligar seu link pelos botões.
+1. Start as **CORVO**. Press **Right** to open **Chat**, then **Down** to select **ALFA**.
+2. Press **Enter** to open the conversation and **Enter** again on **Escrever** (Write). Type a short message and press **Ctrl + Enter**.
+3. Press **Tab** to take control of **ALFA**. Select **CORVO** and open the conversation. Displaying the full message records a read receipt.
+4. Press **Tab** three more times to return to **CORVO**. Open **ALFA**, press **Up** to select the message and press **Enter** to inspect the delivery status and read time.
 
-## Enviar e ler
+## Controls
 
-1. Em CORVO, pressione → para abrir Chat. Selecione Grupo ou um contato com ↑ e ↓. Enter abre a conversa.
-2. Pressione Enter em Escrever. Confira o destinatário na parte superior. Digite pelo PC e envie com Ctrl+Enter. O limite é de 120 bytes em UTF-8, com letras latinas do português, números e pontuação simples.
-3. No teclado virtual, use as quatro setas e Enter para selecionar as teclas. A última linha alterna o alfabeto, insere espaço, apaga, abre frases rápidas ou envia. Frases insere o texto para revisão antes do envio.
-4. Esc volta sem enviar. Cada conversa preserva seu rascunho em memória para o participante ativo até fechar a janela. Backspace apaga o último caractere no editor.
-5. Depois de enviar para ALFA, pressione Tab para assumir ALFA e abra CORVO na lista. A mensagem não aparece no grupo ou em outros aparelhos.
+| Input | Action |
+|---|---|
+| ← / → | Switch tabs at the top level or move across the virtual keyboard |
+| ↑ / ↓ | Select a contact, browse history or move between keyboard rows |
+| Enter | Confirm the highlighted action, inspect a message or select a virtual key |
+| Ctrl + Enter | Send the current draft from the physical keyboard |
+| Backspace | Go back one level or delete the last character while typing |
+| Esc | Leave the editor without sending, go back or quit from the top level |
+| Tab / L | Switch participant / toggle the active device’s link outside the editor |
+| 1 / 2 / 3 | Set the display scale to 1×, 2× or 3× outside the editor |
+| B | Replay the boot animation outside the editor. Enter or Space skips it |
 
-Na conversa, as mensagens próprias ficam à direita. ↑ seleciona mensagens antigas, ↓ avança até Escrever. Enter abre os detalhes da mensagem selecionada. Use Backspace para retornar. As setas horizontais também voltam um nível fora do teclado.
+The five tabs are **Equipe** (Team), **Chat**, **Mapa** (Map), **Alertas** (Alerts) and **Ajustes** (Settings). Settings lets you switch devices and toggle their links. Map shows an empty state until a location source is available.
 
-## Histórico e recibos
+## Delivery and storage
 
-A fração ao lado de EU mostra leituras confirmadas sobre entregas. As prévias exibem até 44 caracteres. Para textos maiores, a leitura só é registrada ao abrir os detalhes. A leitura indica exibição, sem garantia de que a pessoa leu o conteúdo.
+Outgoing messages appear on the right. The fraction beside **EU** (Me) counts confirmed reads out of successful deliveries. For example, **1/2** means two devices received the message and one has displayed it. Open the message details to see the status of each recipient.
 
-- **Sem entrega** indica que o participante estava desconectado no envio. Não há retransmissão.
-- **Entregue** indica que a mensagem chegou ao destinatário e ainda não houve confirmação de leitura.
-- **Lida** inclui o horário local da primeira exibição completa. Se o leitor estava desconectado, a confirmação é publicada na reconexão.
+| Status | Meaning |
+|---|---|
+| **Sem entrega** | The recipient was offline at send time. Reconnecting does not resend the message. |
+| **Entregue** | The recipient received a copy. The sender has no read confirmation yet. |
+| **Lida** | The full text appeared on the recipient’s screen. A receipt created offline reaches the sender when the recipient reconnects. |
 
-Os envios diretos têm histórico e recibos exclusivos dos dois participantes na interface. Não há criptografia nem autenticação entre aparelhos. Quem acessa o PC pode trocar de participante ou ler o banco local. Use dados de teste.
+Previews show up to 44 characters. Longer messages require opening the details to register a read. Receipts track display events and cannot verify that a person read the text.
 
-O histórico fica em SQLite, sem descarte por quantidade, em `$XDG_DATA_HOME/Sentinel/Simulator/history.sqlite3` ou, por padrão, `~/.local/share/Sentinel/Simulator/history.sqlite3`. Mensagens de versões anteriores permanecem no grupo. Os testes usam bancos isolados. A presença e a conexão são estados da sessão. Ao iniciar, os quatro participantes voltam conectados.
+History lives in `$XDG_DATA_HOME/Sentinel/Simulator/history.sqlite3`, normally `~/.local/share/Sentinel/Simulator/history.sqlite3`. Drafts, link state and check-ins last only for the current session. Disconnecting a participant resets their check-in.
 
-O simulador não transmite por rádio. A integração com o SDK do HighBoy e a validação no aparelho continuam pendentes.
+> **Privacy** — Direct conversations appear only for the two participants in the interface. Anyone using the simulator can switch identities or inspect the unencrypted local database. Use test data.
 
-## Identidade visual
+## Development
 
-O rosto frontal do corvo é a assinatura visual de CORVO. A abertura dura 4,1 segundos. As ondas atravessam a serra, o rosto se forma, os olhos vermelhos se abrem e surge o nome Sentinel. A barra indica a duração da animação.
+| Path | Responsibility |
+|---|---|
+| [core/](core/) | Team state, conversations, delivery receipts and SQLite storage |
+| [ui/](ui/) | LVGL screens, virtual keyboard and startup animation |
+| [simulator/](simulator/) | SDL2 window, keyboard events and frame capture |
+| [tests/](tests/) | Message routing, persistence, read receipts and input tests |
+| [tools/](tools/) | Build, launch, test and artwork generation scripts |
 
-Use B para rever a abertura sem perder a sessão. Enter ou espaço pula a animação. Esc encerra o simulador.
+Run both the messaging tests and the headless display test with isolated databases.
 
-O desenho em [assets/corvo.px](assets/corvo.px) representa o rosto simétrico do corvo em 36 × 27 pixels. Após editar, execute `python3 tools/brand.py` para atualizar o [emblema vetorial](assets/sentinel.svg) e a matriz usada pelo LVGL. As cores estão em `tools/brand.py`.
+```bash
+./tools/test.sh
+```
 
-Para exportar os quadros da abertura a 20 fps, crie o diretório `build/frames` e execute `SENTINEL_PREVIEW="$PWD/build/frames" ./tools/test.sh`. O simulador desenha a cena em tempo real e dispensa os arquivos de prévia.
+To capture the interface and the 82 startup frames at 20 fps, run the test suite with an output directory.
 
-## Painel Equipe
+```bash
+mkdir -p build/frames
+SENTINEL_PREVIEW="$PWD/build/frames" ./tools/test.sh
+```
 
-O cabeçalho identifica o aparelho ativo. Online inclui o aparelho ativo quando conectado. Check-ins conta os participantes conectados que confirmaram presença. Pendentes conta apenas os participantes conectados que ainda não fizeram check-in. Os quatro segmentos seguem a ordem da lista. Verde indica presença confirmada, âmbar indica pendência e cinza indica ausência de link. Os avisos de entrega ficam visíveis por 1,6 segundo. A lista reflete o estado global da simulação, inclusive ao desligar o link local. L alterna o link do aparelho selecionado. O simulador não mede intensidade de sinal nem recebe dados de GPS.
+The [72 × 54 raven artwork](assets/corvo.px) is the source for the [SVG logo](assets/sentinel.svg) and the [LVGL pixel array](ui/corvo.h). After editing the artwork or palette, run `python3 tools/brand.py`. The 4.1-second [boot GIF](assets/boot.gif) is a preview exported separately from the rendered frames.
+
+## Roadmap
+
+These are proposed milestones. Their order may change after hardware testing.
+
+- [ ] **Independent devices** — Run each participant in a separate process with its own message store.
+- [ ] **Delivery under poor conditions** — Simulate latency and packet loss, queue outgoing messages and prevent duplicate deliveries during retries.
+- [ ] **Team management** — Add editable profiles, custom groups and configurable check-in intervals.
+- [ ] **Security** — Authenticate devices and protect messages in transit and at rest.
+- [ ] **Location sharing** — Add opt-in position sharing, timestamps and meeting points once a GPS source is available.
+- [ ] **HighBoy integration** — Validate the TentacleOS SDK, physical buttons, display, storage and LoRa delivery on real devices.

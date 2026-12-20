@@ -86,7 +86,10 @@ void brand_icon(int x,int y) {
     }
   }
   for(int j=0;j<27;++j) for(int i=0;i<36;++i) {
-    if(auto c=brand::corvo[j][i]) rect(x+i,y+j,1,1,c);
+    unsigned c=brand::corvo[j*2+1][i*2+1];
+    if(!c) c=brand::corvo[j*2][i*2+1];
+    if(!c) c=brand::corvo[j*2+1][i*2];
+    if(c) rect(x+i,y+j,1,1,c);
   }
   auto *o=lv_canvas_create(lv_screen_active());
   lv_canvas_set_buffer(o,sky,w,height,LV_COLOR_FORMAT_XRGB8888);
@@ -116,16 +119,19 @@ void boot_frame(uint32_t elapsed) {
            2,2,p<.65f?0x359d98:0x1a535f);
     }
   }
-  float rise=phase(ms,280,1050);
-  float eyes=phase(ms,1260,240)-phase(ms,2400,90)+phase(ms,2490,130);
-  int top=65+int(90*(1-rise));
-  for(int y=0;y<27;++y) for(int x=0;x<36;++x) {
+  const float sweep=phase(ms,230,1160);
+  const int edge=int(121*sweep);
+  const float eyes=phase(ms,1250,220)-phase(ms,2400,90)+phase(ms,2490,130);
+  for(int y=0;y<54;++y) for(int x=0;x<72;++x) {
     unsigned c=brand::corvo[y][x];
-    if(!c || std::abs(2*x-35)>rise*35) continue;
+    int depth=edge-x-y;
+    if(!c || depth<0) continue;
     if(c==brand::red || c==brand::glint || c==brand::shadow) {
-      if(std::abs(2*y-25)>eyes*4) c=brand::black;
+      if(std::abs(2*y-45)>eyes*10) c=brand::black;
+    } else if(depth<3 && sweep<1) {
+      c=jade;
     }
-    rect(48+4*x,top+4*y,4,4,c);
+    rect(48+2*x,65+2*y,2,2,c);
   }
   float reveal=phase(ms,1500,520);
   lv_obj_align(title,LV_ALIGN_TOP_MID,2,207+int(12*(1-reveal)));
